@@ -6,7 +6,7 @@
 
     <groupId>net.millyland</groupId>
     <artifactId>DiscordTgAuth-addon</artifactId>
-    <version>1.0.0</version>
+    <version>1.1</version>
     <name>DiscordTgAuth-addon</name>
 
     <properties>

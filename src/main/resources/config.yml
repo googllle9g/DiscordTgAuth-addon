@@ -12,6 +12,9 @@ language: "en"
 discord:
   # Bot token from https://discord.com/developers/applications  (Bot -> Reset Token).
   bot-token: ""
+  # While the server is starting, wait up to this many seconds for the bot to connect, so the Discord login method is
+  # ready when the first players can join. The server start never waits longer; 0 = do not wait.
+  startup-wait-seconds: 15
   # Numeric id of your Discord server. Buttons clicked in any other server are ignored. Leave empty to allow any.
   guild-id: ""
   # Numeric id of the link channel (e.g. #link). The bot posts the "Link" button there.

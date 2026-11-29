@@ -44,6 +44,9 @@ final class DiscordBot {
     private final SecureRandom random = new SecureRandom();
 
     private volatile JDA jda;
+    /** The JDA instance that is still connecting (so a stop during startup can still shut it down). */
+    private volatile JDA building;
+    private volatile boolean stopping;
     private final AdminPanel adminPanel;
 
     /** Discord users who pressed the button and are expected to send their code (user id -> expiry). */
@@ -72,6 +75,8 @@ final class DiscordBot {
             return;
         }
 
+        stopping = false;
+        final java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(1);
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             try {
                 JDABuilder builder = JDABuilder.createLight(token, EnumSet.of(GatewayIntent.DIRECT_MESSAGES))
@@ -83,8 +88,23 @@ final class DiscordBot {
                             + " (from " + proxy.source() + ").");
                 }
                 JDA built = builder.build();
-                built.awaitReady();
+                building = built;
+                if (stopping) { // the server started stopping while we were building
+                    built.shutdownNow();
+                    return;
+                }
+                // Bounded, interruptible wait instead of awaitReady(): it must never outlive a server stop.
+                while (built.getStatus() != JDA.Status.CONNECTED) {
+                    JDA.Status st = built.getStatus();
+                    if (stopping || st == JDA.Status.SHUTDOWN || st == JDA.Status.SHUTTING_DOWN) return;
+                    Thread.sleep(250L);
+                }
+                if (stopping) {
+                    built.shutdownNow();
+                    return;
+                }
                 this.jda = built;
+                ready.countDown();
                 plugin.getLogger().info("Discord bot connected as " + built.getSelfUser().getName() + ".");
                 ensurePanel(false);
                 ensureInvite();
@@ -92,8 +112,24 @@ final class DiscordBot {
             } catch (Exception e) {
                 plugin.getLogger().severe("Could not start the Discord bot: " + e
                         + " (check discord.bot-token and the proxy.* settings). Players will get the normal Telegram link code.");
+            } finally {
+                ready.countDown(); // success, failure or stop: whoever waits for the first connection is released
             }
         });
+
+        // Wait for the first connection while the server is starting, so the Discord method is ready when players can
+        // join. Bounded; 0 = do not wait.
+        int wait = Math.max(0, plugin.getConfig().getInt("discord.startup-wait-seconds", 15));
+        if (wait > 0 && Bukkit.isPrimaryThread()) {
+            try {
+                if (!ready.await(wait, java.util.concurrent.TimeUnit.SECONDS)) {
+                    plugin.getLogger().info("The Discord bot is still connecting after " + wait
+                            + " s - the server start continues, the Discord method appears as soon as it is connected.");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /** Posts the admin panel message again (/tgdiscord adminpanel). */
@@ -105,10 +141,32 @@ final class DiscordBot {
     }
 
     void shutdown() {
+        stopping = true;
         JDA j = jda;
+        JDA b = building;
         jda = null;
-        if (j != null) {
+        building = null;
+        stop(j);
+        if (b != j) stop(b);
+    }
+
+    /** Graceful stop with a short limit, then a forced one: JDA threads are non-daemon and would block the JVM exit. */
+    private void stop(JDA j) {
+        if (j == null) return;
+        try {
             j.shutdown();
+            if (!j.awaitShutdown(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                j.shutdownNow();
+                j.awaitShutdown(2, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            j.shutdownNow();
+        } catch (Throwable t) {
+            try {
+                j.shutdownNow();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
