@@ -1,5 +1,7 @@
 # DiscordTgAuth
 
+#### DISCORD SERVER: https://dsc.gg/tgauth
+
 Discord login for [TgAuth](../TgAuth), added through TgAuth's `LoginProvider` API (API version 3, admin panel needs 4). The addon only
 proves that a player owns a Discord account and asks that account to confirm logins. Everything else is TgAuth's job:
 
